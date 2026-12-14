@@ -1,0 +1,12 @@
+tidyverse
+lme4
+MuMIn
+writexl
+ggplot2
+data.table
+irlba
+tidymodels
+glmnet
+future
+xfun
+corrplot

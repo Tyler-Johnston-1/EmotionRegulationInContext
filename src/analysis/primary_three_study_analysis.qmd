@@ -1,0 +1,1299 @@
+---
+title: "Presentation Analyses - Three Homogeneous Studies"
+format: html
+editor: visual
+---
+
+# A. Analyses for Ochsner, McLaughlin, and Gross from earlier presentation
+
+The analysis chunks below focus on the primary analysis, which includes the 3 homogenous studies with negative affect as the reappraisal task outcome.
+
+## 0. Packages, data, and filtering
+
+```{r}
+library(tidyverse)
+library(lme4)
+library(MuMIn)
+library(writexl)
+
+data_path <- Sys.getenv("ER_CAPSTONE_DATA", unset = "../../data/processed/DataFull.csv")
+data <- read.csv(data_path)
+
+# Three homogeneous studies
+data <- data %>%
+  filter(study %in% c("Och", "Mcl", "Gro"))
+
+# Isolating the 38 normed stimulus features
+feature_cols <- c(
+  grep("^img_emo_", names(data), value = TRUE),
+  grep("^self_emo_", names(data), value = TRUE),
+  "ambig", "resmem_score", "valence", "arousal",
+  grep("^soc_", names(data), value = TRUE)
+)
+
+required_cols <- c(
+  "standardized_rating", "trial_type", "subject_id", "img_id",
+  feature_cols
+)
+
+data <- data %>%
+  drop_na(all_of(required_cols)) %>%
+  mutate(
+    subject_id = factor(subject_id),
+    img_id = factor(img_id),
+    trial_type = factor(trial_type),
+    trial_type_num = ifelse(trial_type == "reapp-neg", 1, 0)
+  )
+
+# Dummy coding, using Ochsner as reference study
+study_dummies <- c("study_Gross", "study_Mclaughlin")
+
+output_dir <- "../../outputs/model_results"
+dir.create(output_dir, recursive = TRUE, showWarnings = FALSE)
+
+cat("Complete-case observations:", nrow(data), "\n")
+cat("Participants:", n_distinct(data$subject_id), "\n")
+cat("Stimuli:", n_distinct(data$img_id), "\n")
+cat("Studies:", paste(sort(unique(data$study)), collapse = ", "), "\n")
+```
+
+## 1. Slide 9 - Does reappraisal work?
+
+### Paired participant plot
+
+```{r}
+# --------------------------------------------------
+# 1. Calculate each participant's mean rating
+#    in each condition
+# --------------------------------------------------
+
+subject_means <- data %>%
+  mutate(
+    condition = case_when(
+      trial_type == "baseline-neg" ~ "Look",
+      trial_type == "reapp-neg" ~ "Reappraise"
+    )
+  ) %>%
+  group_by(subject_id, condition) %>%
+  summarise(
+    rating = mean(standardized_rating, na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  pivot_wider(
+    names_from = condition,
+    values_from = rating
+  ) %>%
+  drop_na(Look, Reappraise)
+
+
+# --------------------------------------------------
+# 2. Put the data into long format for plotting
+# --------------------------------------------------
+
+plot_paired <- subject_means %>%
+  pivot_longer(
+    cols = c(Look, Reappraise),
+    names_to = "condition",
+    values_to = "rating"
+  )
+
+
+# --------------------------------------------------
+# 3. Create paired-participant plot
+# --------------------------------------------------
+
+ggplot(
+  plot_paired,
+  aes(
+    x = condition,
+    y = rating,
+    group = subject_id
+  )
+) +
+  
+  # Individual participant trajectories
+  geom_line(
+    alpha = 0.08,
+    color = "grey40",
+    linewidth = 0.5
+  ) +
+  
+  # Individual participant means
+  geom_point(
+    alpha = 0.10,
+    color = "grey40",
+    size = 1.5
+  ) +
+  
+  # Overall mean connection
+  stat_summary(
+    fun = mean,
+    geom = "line",
+    aes(group = 1),
+    color = "black",
+    linewidth = 1.5
+  ) +
+  
+  # Overall means
+  stat_summary(
+    fun = mean,
+    geom = "point",
+    aes(color = condition),
+    size = 3
+  ) +
+  
+  # Colors
+  scale_color_manual(
+    values = c(
+      "Look" = "#3B82F6",
+      "Reappraise" = "#E85D75"
+    )
+  ) +
+  
+  # Rating scale
+  scale_y_continuous(
+    limits = c(1, 10),
+    breaks = 1:10
+  ) +
+  
+  labs(
+    x = NULL,
+    y = "Reported negativity"
+  ) +
+  
+  theme_classic(
+    base_size = 17
+  ) +
+  
+  theme(
+    axis.text.x = element_text(size = 16),
+    axis.text.y = element_text(size = 13),
+    axis.title.y = element_text(size = 16),
+    legend.position = "none",
+    panel.grid = element_blank()
+  )
+```
+
+### Pooled violin plot from the original QMD (Not used in presentation)
+
+This pooled plot was present in the original analysis file. The two figures used on slide 9 itself are the paired-participant plot and the study-stratified raw-rating plot below.
+
+```{r}
+plot_data <- data %>%
+  mutate(
+    condition = case_when(
+      trial_type == "baseline-neg" ~ "Look",
+      trial_type == "reapp-neg" ~ "Reappraise"
+    ),
+    condition = factor(condition, levels = c("Look", "Reappraise"))
+  )
+
+ggplot(plot_data, aes(x = condition, y = standardized_rating)) +
+  geom_violin(
+    trim = FALSE,
+    alpha = 0.7,
+    width = 0.8
+  ) +
+  stat_summary(
+    fun = median,
+    geom = "point",
+    size = 2.5
+  ) +
+  labs(
+    x = NULL,
+    y = "Negative Affect Rating"
+  ) +
+  scale_y_continuous(
+    limits = c(1, 10),
+    breaks = seq(1, 10, 1)
+  ) +
+  theme_classic(base_size = 16) +
+  theme(
+    axis.text.x = element_text(size = 16),
+    axis.text.y = element_text(size = 13),
+    axis.title.y = element_text(size = 16),
+    panel.grid = element_blank()
+  )
+```
+
+### Participant means and paired t-test
+
+```{r}
+subject_means <- data %>%
+  mutate(
+    condition = case_when(
+      trial_type == "baseline-neg" ~ "look",
+      trial_type == "reapp-neg" ~ "reappraise"
+    )
+  ) %>%
+  group_by(subject_id, condition) %>%
+  summarise(
+    mean_rating = mean(standardized_rating, na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  pivot_wider(
+    names_from = condition,
+    values_from = mean_rating
+  ) %>%
+  drop_na(look, reappraise)
+
+t.test(
+  subject_means$reappraise,
+  subject_means$look,
+  paired = TRUE
+)
+
+subject_means %>%
+  summarise(
+    N = n(),
+    look_mean = mean(look),
+    reappraise_mean = mean(reappraise),
+    mean_difference = mean(reappraise - look),
+    sd_difference = sd(reappraise - look)
+  )
+```
+
+### Study-specific paired summaries
+
+```{r}
+subject_means_by_study <- data %>%
+  mutate(
+    condition = case_when(
+      trial_type == "baseline-neg" ~ "look",
+      trial_type == "reapp-neg" ~ "reappraise"
+    )
+  ) %>%
+  group_by(study, subject_id, condition) %>%
+  summarise(
+    mean_rating = mean(standardized_rating, na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  pivot_wider(
+    names_from = condition,
+    values_from = mean_rating
+  ) %>%
+  drop_na(look, reappraise) %>%
+  mutate(
+    difference = reappraise - look
+  )
+
+subject_means_by_study %>%
+  group_by(study) %>%
+  summarise(
+    N = n(),
+    look_mean = mean(look),
+    reappraise_mean = mean(reappraise),
+    mean_difference = mean(difference)
+  )
+
+#### paired t-tests within each study separately
+
+study_tests <- subject_means_by_study %>%
+  group_by(study) %>%
+  group_modify(~ {
+    test <- t.test(
+      .x$reappraise,
+      .x$look,
+      paired = TRUE
+    )
+    
+    tibble(
+      N = nrow(.x),
+      mean_look = mean(.x$look),
+      mean_reappraise = mean(.x$reappraise),
+      mean_difference = mean(.x$reappraise - .x$look),
+      t = unname(test$statistic),
+      df = unname(test$parameter),
+      p = test$p.value,
+      CI_low = test$conf.int[1],
+      CI_high = test$conf.int[2]
+    )
+  })
+
+study_tests
+```
+
+### Raw trial ratings and study means (the study-stratified slide plot)
+
+```{r}
+# ---------------------------------------------------------
+# Raw trial ratings + study means + 95% CIs
+# ---------------------------------------------------------
+
+# Raw trial-level observations for visualization
+set.seed(1234)
+
+plot_trials <- data %>%
+  mutate(
+    condition = case_when(
+      trial_type == "baseline-neg" ~ "Look",
+      trial_type == "reapp-neg" ~ "Reappraise"
+    ),
+    condition = factor(
+      condition,
+      levels = c("Look", "Reappraise")
+    ),
+    study = factor(
+      study,
+      levels = c("Gro", "Mcl", "Och"),
+      labels = c(
+        "Gross",
+        "McLaughlin",
+        "Ochsner"
+      )
+    )
+  ) %>%
+  group_by(study, condition) %>%
+  group_modify(~ {
+    if (nrow(.x) > 500) {
+      slice_sample(.x, n = 500)
+    } else {
+      .x
+    }
+  }) %>%
+  ungroup()
+
+
+# ---------------------------------------------------------
+# Participant-level study means + 95% CIs
+# ---------------------------------------------------------
+
+plot_participants <- subject_means_by_study %>%
+  pivot_longer(
+    cols = c(look, reappraise),
+    names_to = "condition",
+    values_to = "mean_rating"
+  ) %>%
+  mutate(
+    condition = factor(
+      condition,
+      levels = c("look", "reappraise"),
+      labels = c("Look", "Reappraise")
+    ),
+    study = factor(
+      study,
+      levels = c("Gro", "Mcl", "Och"),
+      labels = c(
+        "Gross",
+        "McLaughlin",
+        "Ochsner"
+      )
+    )
+  )
+
+
+study_summary <- plot_participants %>%
+  group_by(study, condition) %>%
+  summarise(
+    mean_rating = mean(mean_rating),
+    se = sd(mean_rating) / sqrt(n()),
+    ci_lower = mean_rating - qt(.975, df = n() - 1) * se,
+    ci_upper = mean_rating + qt(.975, df = n() - 1) * se,
+    .groups = "drop"
+  )
+
+
+# ---------------------------------------------------------
+# Plot
+# ---------------------------------------------------------
+
+ggplot() +
+  
+  # Raw trial ratings
+  geom_jitter(
+    data = plot_trials,
+    aes(
+      x = standardized_rating,
+      y = study,
+      color = condition
+    ),
+    height = 0.13,
+    width = 1.4,
+    alpha = 0.18,
+    size = 1.6
+  ) +
+  
+  # Connect study means
+  geom_line(
+    data = study_summary,
+    aes(
+      x = mean_rating,
+      y = study,
+      group = study
+    ),
+    color = "grey60",
+    linewidth = 1.1
+  ) +
+  
+  # 95% CIs
+  geom_errorbar(
+    data = study_summary,
+    aes(
+      x = mean_rating,
+      y = study,
+      xmin = ci_lower,
+      xmax = ci_upper,
+      color = condition
+    ),
+    orientation = "y",
+    height = 0.10,
+    linewidth = 1
+  ) +
+  
+  # Study means
+  geom_point(
+    data = study_summary,
+    aes(
+      x = mean_rating,
+      y = study,
+      color = condition
+    ),
+    size = 4.5
+  ) +
+  
+  # Colors
+  scale_color_manual(
+    values = c(
+      "Look" = "#3B82F6",
+      "Reappraise" = "#E85D75"
+    )
+  ) +
+  
+  # Rating scale
+  scale_x_continuous(
+    limits = c(1, 10),
+    breaks = 1:10
+  ) +
+  
+  labs(
+    x = "Reported negativity",
+    y = NULL,
+    color = NULL
+  ) +
+  
+  theme_classic(base_size = 17) +
+  
+  theme(
+    axis.text.y = element_text(size = 15),
+    axis.text.x = element_text(size = 13),
+    axis.title.x = element_text(size = 16),
+    legend.position = "top",
+    legend.text = element_text(size = 14),
+    panel.grid = element_blank()
+  )
+```
+
+## 2. Slide 10 - Individual differences in reappraisal effects
+
+### Fit the heterogeneity model
+
+Rerunning simple model
+
+```{r}
+#library(lme4)
+
+data <- data %>%
+  mutate(
+    trial_type_num = ifelse(trial_type == "reapp-neg", 1, 0)
+  )
+heterogeneity_model <- lmer(
+  standardized_rating ~
+    trial_type +
+    study_Gross +
+    study_Mclaughlin +
+    (1 + trial_type_num | subject_id) +
+    (1 + trial_type_num | img_id),
+  data = data,
+  REML = TRUE
+)
+```
+
+```{r}
+# Extract conditional random effects
+subject_re <- ranef(
+  heterogeneity_model,
+  condVar = TRUE
+)$subject_id
+
+stimulus_re <- ranef(
+  heterogeneity_model,
+  condVar = TRUE
+)$img_id
+
+# Look at the structure
+head(subject_re)
+head(stimulus_re)
+
+names(subject_re)
+names(stimulus_re)
+
+fixef(heterogeneity_model)["trial_typereapp-neg"]
+```
+
+```{r}
+# Population-level reappraisal effect
+population_effect <- fixef(heterogeneity_model)["trial_typereapp-neg"]
+
+# Participant-specific reappraisal effects
+subject_effects <- subject_re %>%
+  tibble::rownames_to_column("subject_id") %>%
+  mutate(
+    reappraisal_effect =
+      population_effect + trial_type_num
+  )
+
+# Stimulus-specific reappraisal effects
+stimulus_effects <- stimulus_re %>%
+  tibble::rownames_to_column("img_id") %>%
+  mutate(
+    reappraisal_effect =
+      population_effect + trial_type_num
+  )
+
+summary(subject_effects$reappraisal_effect)
+summary(stimulus_effects$reappraisal_effect)
+
+summary(subject_effects$reappraisal_effect)
+summary(stimulus_effects$reappraisal_effect)
+
+VarCorr(heterogeneity_model)
+```
+
+### Participant-specific and stimulus-specific effects
+
+```{r}
+ggplot(subject_effects, aes(x = reappraisal_effect)) +
+  
+  # Distribution
+  geom_density(
+    aes(y = after_stat(scaled)),
+    fill = "#3B82F6",
+    alpha = 0.18,
+    linewidth = 0
+  ) +
+  
+  # Individual participants
+  geom_jitter(
+    aes(y = 0),
+    height = 0.035,
+    width = 0,
+    alpha = 0.25,
+    size = 1.8,
+    color = "#3B82F6"
+  ) +
+  
+  # No-effect reference
+  geom_vline(
+    xintercept = 0,
+    linetype = "dashed",
+    color = "grey45",
+    linewidth = 0.8
+  ) +
+  
+  # Population average
+  geom_vline(
+    xintercept = population_effect,
+    color = "#E85D75",
+    linewidth = 1.5
+  ) +
+  
+  annotate(
+    "text",
+    x = -2.2,
+    y = 0.95,
+    label = "Population average",
+    color = "#E85D75",
+    fontface = "bold",
+    size = 5,
+    hjust = 0.5
+  ) +
+  
+  annotate(
+    "text",
+    x = -2.6,
+    y = 0.25,
+    label = "Better Regulators",
+    color = "grey35",
+    size = 4.5
+  ) +
+  
+  annotate(
+    "text",
+    x = 1.7,
+    y = 0.25,
+    label = "Worse Regulators",
+    color = "grey35",
+    size = 4.5
+  ) +
+  
+  scale_x_continuous(
+    limits = c(-4.5, 3.1),
+    breaks = -4:3
+  ) +
+  
+  scale_y_continuous(
+    breaks = NULL,
+    limits = c(0, 1.05)
+  ) +
+  
+  labs(
+    x = "Individual Differences in Reappraisal Effect",
+    y = NULL
+  ) +
+  
+  theme_classic(base_size = 17) +
+  
+  theme(
+    axis.text.y = element_blank(),
+    axis.ticks.y = element_blank(),
+    axis.title.x = element_text(size = 16),
+    panel.grid = element_blank()
+  )
+```
+
+## 3. Slides 12-14 - Stimulus-level differences and feature comparisons
+
+### Distribution of stimulus-specific reappraisal effects
+
+stimuli-level differences
+
+```{r}
+summary(stimulus_effects$reappraisal_effect)
+
+sd(stimulus_effects$reappraisal_effect)
+
+stimulus_effects %>%
+  summarise(
+    n = n(),
+    pct_negative = mean(reappraisal_effect < 0) * 100,
+    pct_positive = mean(reappraisal_effect > 0) * 100,
+    pct_large_reduction = mean(reappraisal_effect < -1) * 100,
+    pct_small_effect = mean(
+      reappraisal_effect >= -0.5 &
+        reappraisal_effect <= 0.5
+    ) * 100,
+    pct_large_increase = mean(reappraisal_effect > 1) * 100
+  )
+```
+
+```{r}
+ggplot(stimulus_effects, aes(x = reappraisal_effect)) +
+  
+  # Cloud
+  geom_density(
+    aes(y = after_stat(scaled)),
+    fill = "#8B5CF6",
+    alpha = 0.25,
+    linewidth = 0
+  ) +
+  
+  # Rain: individual stimuli
+  geom_jitter(
+    aes(y = 0),
+    height = 0.045,
+    width = 0,
+    size = 2,
+    alpha = 0.35,
+    color = "#8B5CF6"
+  ) +
+  
+  # No-effect reference
+  geom_vline(
+    xintercept = 0,
+    linetype = "dashed",
+    linewidth = 0.9,
+    color = "grey45"
+  ) +
+  
+  # Population effect
+  geom_vline(
+    xintercept = population_effect,
+    linewidth = 1.4,
+    color = "#E85D75"
+  ) +
+  
+  annotate(
+    "text",
+    x = -.9,
+    y = 0.92,
+    label = "Average effect",
+    color = "#E85D75",
+    fontface = "bold",
+    size = 4.5
+  ) +
+  
+  annotate(
+    "text",
+    x = -1.7,
+    y = 0.06,
+    label = "Reduced negativity",
+    color = "grey35",
+    size = 4.2
+  ) +
+  
+  annotate(
+    "text",
+    x = 0.5,
+    y = 0.06,
+    label = "Increased negativity",
+    color = "grey35",
+    size = 4.2
+  ) +
+  
+  scale_x_continuous(
+    limits = c(-1.3, 0.2),
+    breaks = seq(-2.5, 1, 0.5)
+  ) +
+  
+  scale_y_continuous(
+    limits = c(0, 1.05),
+    breaks = NULL
+  ) +
+  
+  labs(
+    title = "Reappraisal effects also vary across stimuli",
+    x = "Stimulus-level Differences in Reappraisal Effect",
+    y = NULL
+  ) +
+  
+  theme_classic(base_size = 17) +
+  
+  theme(
+    axis.text.y = element_blank(),
+    axis.ticks.y = element_blank(),
+    axis.title.x = element_text(size = 16),
+    plot.title = element_text(
+      size = 19,
+      face = "bold",
+      hjust = 0
+    ),
+    panel.grid = element_blank()
+  )
+```
+
+### Identify stimuli with the largest positive effects
+
+```{r}
+stimulus_extremes <- stimulus_effects %>%
+  arrange(desc(reappraisal_effect)) %>%
+  select(img_id, reappraisal_effect)
+
+head(stimulus_extremes, 30)
+```
+
+### Compare normed features for positive-effect versus other stimuli
+
+```{r}
+feature_cols <- c(
+  grep("^img_emo_", names(data), value = TRUE),
+  grep("^self_emo_", names(data), value = TRUE),
+  "ambig",
+  "resmem_score",
+  "valence",
+  "arousal",
+  grep("^soc_", names(data), value = TRUE)
+)
+
+stimulus_norms <- data %>%
+  select(img_id, all_of(feature_cols)) %>%
+  distinct(img_id, .keep_all = TRUE)
+
+eligible_stimuli <- data %>%
+  count(img_id, trial_type) %>%
+  pivot_wider(
+    names_from = trial_type,
+    values_from = n,
+    values_fill = 0
+  ) %>%
+  filter(
+    `baseline-neg` > 0,
+    `reapp-neg` > 0
+  ) %>%
+  select(img_id)
+
+# Keep stimuli represented in both trial types, as described above.
+# stimulus_effects_with_data was referenced in the original QMD but was not
+# defined there; construct it from the existing model-based stimulus effects.
+stimulus_effects_with_data <- stimulus_effects %>%
+  semi_join(eligible_stimuli, by = "img_id")
+
+stimulus_analysis <- stimulus_effects_with_data %>%
+  left_join(stimulus_norms, by = "img_id")
+
+positive_stimuli <- stimulus_analysis %>%
+  filter(reappraisal_effect > 0)
+
+
+feature_comparison <- stimulus_analysis %>%
+  mutate(
+    group = case_when(
+      reappraisal_effect > 0 ~ "Positive effect",
+      TRUE ~ "Non-positive effect"
+    )
+  ) %>%
+  group_by(group) %>%
+  summarise(
+    n = n(),
+    across(
+      all_of(feature_cols),
+      ~ mean(.x, na.rm = TRUE)
+    ),
+    .groups = "drop"
+  )
+```
+
+Different table
+
+```{r}
+feature_comparison <- stimulus_analysis %>%
+  mutate(
+    group = reappraisal_effect > 0
+  ) %>%
+  group_by(group) %>%
+  summarise(
+    across(all_of(feature_cols), ~ mean(.x, na.rm = TRUE)),
+    .groups = "drop"
+  ) %>%
+  pivot_longer(
+    cols = -group,
+    names_to = "feature",
+    values_to = "mean"
+  ) %>%
+  pivot_wider(
+    names_from = group,
+    values_from = mean,
+    names_prefix = "positive_"
+  ) %>%
+  mutate(
+    difference = positive_TRUE - positive_FALSE
+  ) %>%
+  arrange(desc(abs(difference)))
+
+print(feature_comparison, n = 38)
+```
+
+## 4. Slides 11-12 - Individual- and stimulus-level variance models
+
+Rerunning full uncorrelated main effects model to dive into coefficients
+
+```{r}
+#library(lme4)
+#library(MuMIn)
+
+# Feature sets
+img_emo_cols <- c(
+  "img_emo_angry",
+  "img_emo_ashamed",
+  "img_emo_distressed",
+  "img_emo_guilty",
+  "img_emo_hostile",
+  "img_emo_irritable",
+  "img_emo_jittery",
+  "img_emo_nervous",
+  "img_emo_neutral",
+  "img_emo_sad",
+  "img_emo_scared",
+  "img_emo_upset",
+  "img_emo_worried"
+)
+
+self_emo_cols <- c(
+  "self_emo_angry",
+  "self_emo_ashamed",
+  "self_emo_distressed",
+  "self_emo_guilty",
+  "self_emo_hostile",
+  "self_emo_irritable",
+  "self_emo_jittery",
+  "self_emo_nervous",
+  "self_emo_neutral",
+  "self_emo_sad",
+  "self_emo_scared",
+  "self_emo_upset",
+  "self_emo_worried"
+)
+
+social_cols <- c(
+  "soc_int",
+  "soc_focal_num",
+  "soc_crowd",
+  "soc_face2face",
+  "soc_synch",
+  "soc_conflict",
+  "soc_face",
+  "soc_human"
+)
+
+# All 38 stimulus-level predictors
+all_features <- c(
+  img_emo_cols,
+  self_emo_cols,
+  "ambig",
+  "resmem_score",
+  "valence",
+  "arousal",
+  social_cols
+)
+
+# Features removed from SUBJECT random slopes
+# (they remain in the fixed-effects portion)
+slopes_to_remove <- c(
+  "img_emo_angry",
+  "img_emo_distressed",
+  "img_emo_jittery",
+  "img_emo_sad",
+  "img_emo_worried",
+  "self_emo_guilty",
+  "self_emo_sad",
+  "valence",
+  "soc_focal_num",
+  "soc_face2face",
+  "soc_conflict"
+)
+
+# Remaining subject-specific slopes
+pruned_subject_slopes <- setdiff(
+  c("trial_type_num", all_features),
+  slopes_to_remove
+)
+
+# Build formula
+full_main_effects_formula <- as.formula(
+  paste(
+    "standardized_rating ~",
+    "trial_type +",
+    "study_Gross +",
+    "study_Mclaughlin +",
+    paste(all_features, collapse = " + "),
+    "+ (1 +",
+    paste(pruned_subject_slopes, collapse = " + "),
+    "|| subject_id)",
+    "+ (1 | img_id)"
+  )
+)
+
+# Fit model
+full_main_effects_uncorrelated <- lmer(
+  full_main_effects_formula,
+  data = data,
+  REML = TRUE,
+  control = lmerControl(
+    calc.derivs = FALSE,
+    optCtrl = list(maxfun = 1e5)
+  )
+)
+
+# Results
+summary(full_main_effects_uncorrelated)
+
+# Optimizer convergence
+full_main_effects_uncorrelated@optinfo$conv$opt
+
+# Singularity
+isSingular(full_main_effects_uncorrelated, tol = 1e-4)
+
+# Random effects
+VarCorr(full_main_effects_uncorrelated)
+
+# Marginal / conditional R²
+r.squaredGLMM(full_main_effects_uncorrelated)
+```
+
+```{r}
+#library(lme4)
+#library(MuMIn)
+
+model_individual <- lmer(
+  standardized_rating ~
+    trial_type +
+    img_emo_angry +
+    img_emo_ashamed +
+    img_emo_distressed +
+    img_emo_guilty +
+    img_emo_hostile +
+    img_emo_irritable +
+    img_emo_jittery +
+    img_emo_nervous +
+    img_emo_neutral +
+    img_emo_sad +
+    img_emo_scared +
+    img_emo_upset +
+    img_emo_worried +
+    self_emo_angry +
+    self_emo_ashamed +
+    self_emo_distressed +
+    self_emo_guilty +
+    self_emo_hostile +
+    self_emo_irritable +
+    self_emo_jittery +
+    self_emo_nervous +
+    self_emo_neutral +
+    self_emo_sad +
+    self_emo_scared +
+    self_emo_upset +
+    self_emo_worried +
+    ambig +
+    resmem_score +
+    valence +
+    arousal +
+    soc_int +
+    soc_focal_num +
+    soc_crowd +
+    soc_face2face +
+    soc_synch +
+    soc_conflict +
+    soc_face +
+    soc_human +
+    (1 + trial_type_num |
+       subject_id),
+  data = data,
+  REML = TRUE,
+  control = lmerControl(
+    calc.derivs = FALSE,
+    optCtrl = list(maxfun = 1e5)
+  )
+)
+
+r.squaredGLMM(model_individual)
+isSingular(model_individual, tol = 1e-4)
+model_individual@optinfo$conv$opt
+```
+
+```{r}
+model_individual_study <- lmer(
+  standardized_rating ~
+    trial_type +
+    study_Gross +
+    study_Mclaughlin +
+    img_emo_angry +
+    img_emo_ashamed +
+    img_emo_distressed +
+    img_emo_guilty +
+    img_emo_hostile +
+    img_emo_irritable +
+    img_emo_jittery +
+    img_emo_nervous +
+    img_emo_neutral +
+    img_emo_sad +
+    img_emo_scared +
+    img_emo_upset +
+    img_emo_worried +
+    self_emo_angry +
+    self_emo_ashamed +
+    self_emo_distressed +
+    self_emo_guilty +
+    self_emo_hostile +
+    self_emo_irritable +
+    self_emo_jittery +
+    self_emo_nervous +
+    self_emo_neutral +
+    self_emo_sad +
+    self_emo_scared +
+    self_emo_upset +
+    self_emo_worried +
+    ambig +
+    resmem_score +
+    valence +
+    arousal +
+    soc_int +
+    soc_focal_num +
+    soc_crowd +
+    soc_face2face +
+    soc_synch +
+    soc_conflict +
+    soc_face +
+    soc_human +
+    (1 + trial_type_num |
+       subject_id),
+  data = data,
+  REML = TRUE,
+  control = lmerControl(
+    calc.derivs = FALSE,
+    optCtrl = list(maxfun = 1e5)
+  )
+)
+
+r.squaredGLMM(model_individual_study)
+isSingular(model_individual_study, tol = 1e-4)
+model_individual_study@optinfo$conv$opt
+```
+
+```{r}
+model_stimulus <- lmer(
+  standardized_rating ~
+    trial_type +
+    img_emo_angry +
+    img_emo_ashamed +
+    img_emo_distressed +
+    img_emo_guilty +
+    img_emo_hostile +
+    img_emo_irritable +
+    img_emo_jittery +
+    img_emo_nervous +
+    img_emo_neutral +
+    img_emo_sad +
+    img_emo_scared +
+    img_emo_upset +
+    img_emo_worried +
+    self_emo_angry +
+    self_emo_ashamed +
+    self_emo_distressed +
+    self_emo_guilty +
+    self_emo_hostile +
+    self_emo_irritable +
+    self_emo_jittery +
+    self_emo_nervous +
+    self_emo_neutral +
+    self_emo_sad +
+    self_emo_scared +
+    self_emo_upset +
+    self_emo_worried +
+    ambig +
+    resmem_score +
+    valence +
+    arousal +
+    soc_int +
+    soc_focal_num +
+    soc_crowd +
+    soc_face2face +
+    soc_synch +
+    soc_conflict +
+    soc_face +
+    soc_human +
+    (1 + trial_type_num |
+       img_id),
+  data = data,
+  REML = TRUE,
+  control = lmerControl(
+    calc.derivs = FALSE,
+    optCtrl = list(maxfun = 1e5)
+  )
+)
+
+r.squaredGLMM(model_stimulus)
+isSingular(model_stimulus, tol = 1e-4)
+model_stimulus@optinfo$conv$opt
+```
+
+```{r}
+model_stimulus_study <- lmer(
+  standardized_rating ~
+    trial_type +
+    study_Gross +
+    study_Mclaughlin +
+    img_emo_angry +
+    img_emo_ashamed +
+    img_emo_distressed +
+    img_emo_guilty +
+    img_emo_hostile +
+    img_emo_irritable +
+    img_emo_jittery +
+    img_emo_nervous +
+    img_emo_neutral +
+    img_emo_sad +
+    img_emo_scared +
+    img_emo_upset +
+    img_emo_worried +
+    self_emo_angry +
+    self_emo_ashamed +
+    self_emo_distressed +
+    self_emo_guilty +
+    self_emo_hostile +
+    self_emo_irritable +
+    self_emo_jittery +
+    self_emo_nervous +
+    self_emo_neutral +
+    self_emo_sad +
+    self_emo_scared +
+    self_emo_upset +
+    self_emo_worried +
+    ambig +
+    resmem_score +
+    valence +
+    arousal +
+    soc_int +
+    soc_focal_num +
+    soc_crowd +
+    soc_face2face +
+    soc_synch +
+    soc_conflict +
+    soc_face +
+    soc_human +
+    (1 + trial_type_num |
+       img_id),
+  data = data,
+  REML = TRUE,
+  control = lmerControl(
+    calc.derivs = FALSE,
+    optCtrl = list(maxfun = 1e5)
+  )
+)
+
+r.squaredGLMM(model_stimulus_study)
+isSingular(model_stimulus_study, tol = 1e-4)
+model_stimulus_study@optinfo$conv$opt
+```
+
+## 5. Save slide 10-12 mixed-effects results
+
+```{r}
+variance_models <- list(
+  Heterogeneity = heterogeneity_model,
+  Full_MainEffects_Uncorrelated = full_main_effects_uncorrelated,
+  Individual = model_individual,
+  Individual_Study = model_individual_study,
+  Stimulus = model_stimulus,
+  Stimulus_Study = model_stimulus_study
+)
+
+model_fit_summary <- purrr::imap_dfr(variance_models, function(model, model_name) {
+  r2 <- MuMIn::r.squaredGLMM(model)
+  tibble(
+    Model = model_name,
+    N = nobs(model),
+    Marginal_R2 = unname(r2[1, "R2m"]),
+    Conditional_R2 = unname(r2[1, "R2c"]),
+    Singular = lme4::isSingular(model, tol = 1e-4),
+    Converged = is.null(model@optinfo$conv$lme4$messages)
+  )
+})
+
+fixed_effects <- purrr::imap_dfr(variance_models, function(model, model_name) {
+  coef_table <- as.data.frame(summary(model)$coefficients)
+  coef_table$Term <- rownames(coef_table)
+  rownames(coef_table) <- NULL
+  coef_table %>%
+    mutate(Model = model_name, .before = 1) %>%
+    rename(
+      Estimate = Estimate,
+      Std_Error = `Std. Error`,
+      Statistic = `t value`
+    )
+})
+
+variance_components <- purrr::imap_dfr(variance_models, function(model, model_name) {
+  as.data.frame(VarCorr(model)) %>%
+    mutate(Model = model_name, .before = 1)
+})
+
+writexl::write_xlsx(
+  list(
+    Model_Summary = model_fit_summary,
+    Fixed_Effects = fixed_effects,
+    Variance_Components = variance_components,
+    Participant_Effects = subject_effects,
+    Stimulus_Effects = stimulus_effects
+  ),
+  path = file.path(output_dir, "Slides10-12_Random_Effects_Results.xlsx")
+)
+
+save(
+  variance_models,
+  model_fit_summary,
+  fixed_effects,
+  variance_components,
+  subject_effects,
+  stimulus_effects,
+  file = file.path(output_dir, "Slides10-12_Random_Effects_Models.RData")
+)
+```

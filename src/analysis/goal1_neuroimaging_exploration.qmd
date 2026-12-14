@@ -1,0 +1,494 @@
+---
+title: "Emotion Regulation"
+format: html
+editor: visual
+---
+
+```{r}
+# Configure these paths locally after obtaining authorized data access.
+mather_bold_path <- Sys.getenv("ER_MATHER_BOLD", unset = "../../data/fmri/Y_resid_mather.rds")
+mather_metadata_path <- Sys.getenv("ER_MATHER_METADATA", unset = "../../data/fmri/agg_fmat_mather.tsv")
+nilsonne_bold_path <- Sys.getenv("ER_NILSONNE_BOLD", unset = "../../data/fmri/Y_resid_nilsonne.rds")
+nilsonne_metadata_path <- Sys.getenv("ER_NILSONNE_METADATA", unset = "../../data/fmri/agg_fmat_nilsonne.tsv")
+```
+
+```{r}
+# This exploratory conversion step is not run by default. The documented
+# `ER_MATHER_BOLD` input path is used below.
+```
+
+```{r}
+#| eval: false
+#| include: false
+# Save the authorized Mather matrix locally after one-time conversion.
+# saveRDS(mather, file = mather_bold_path)
+```
+
+```{r}
+#| eval: false
+#| include: false
+# use to load data quickly, takes about 20 seconds
+mather <- readRDS(mather_bold_path)
+```
+
+```{r}
+#| eval: false
+#| include: false
+library(tidyverse)
+library(tidymodels)
+```
+
+```{r}
+#| eval: false
+#| include: false
+matplot(t(mather[, 1:10]), type = "l")
+hist(mather[,10000:10010], breaks = 50)
+```
+
+```{r}
+#| eval: false
+#| include: false
+voxel_var <- apply(mather,2,var)
+hist(voxel_var, breaks=50)
+```
+
+```{r}
+#| eval: false
+#| include: false
+voxel_mean <- colMeans(mather)
+hist(voxel_mean)
+```
+
+```{r}
+#| eval: false
+#| include: false
+# Finding informative/useful voxels (largest deviation from 0{mean activation level}
+
+voxel_mean <- colMeans(mather)
+voxel_var  <- apply(mather, 2, var)
+
+# Top 50 “most active” voxels by absolute mean
+top_voxels <- order(abs(voxel_mean), decreasing = TRUE)[1:50]
+top_voxel_values <- mather[, top_voxels]
+
+# Optional quick histogram
+hist(voxel_mean[top_voxels], breaks = 20, main="Top 50 voxel means")
+```
+
+*Most voxels in the dataset have mean activations very close to 0 and variances close to 1 (mean of .8), consistent with preprocessing having been done (along with all voxels with variance below \~.25 being dropped and very few remaining that are less than \~.75). A smaller set of of the remaining voxels show slightly larger average activations and variances, reflecting that these may be voxels which fluctuate more strongly as a result of the stimuli, potentially the more informative voxels.*
+
+```{r}
+#| eval: false
+#| include: false
+#loading in the metadata
+metadata <- read.delim(
+  mather_metadata_path,
+  header = TRUE,
+  sep = "\t")
+```
+
+### PCA
+
+```{r}
+#| eval: false
+#| include: false
+library(irlba)
+
+# number of PCs to compute (start with, say, 100)
+n_pcs <- 100
+
+# perform fast PCA
+set.seed(1052001) #prcomp_irlba
+pca_result <- irlba::prcomp_irlba(mather, n = n_pcs, center = TRUE, scale. = FALSE)
+beepr::beep(4)
+
+```
+
+```{r}
+#| eval: false
+#| include: false
+# Optional cached PCA result for local exploration only.
+pca_result <- readRDS("mather_pca.rds")
+```
+
+```{r}
+#| eval: false
+#| include: false
+# variance explained per PC
+var_explained <- (pca_result$sdev^2) / sum(pca_result$sdev^2)
+
+# cumulative variance
+cumvar <- cumsum(var_explained)
+
+head(var_explained)
+
+head(cumvar)
+```
+
+```{r}
+#| eval: false
+#| include: false
+plot(cumvar, type = "b", xlab = "PC", ylab = "Cumulative variance explained",
+     main = "Cumulative Variance Explained by PCs")
+abline(h = 0.75, col = "red", lty = 2)  # 75% variance threshold
+```
+
+```{r}
+#| eval: false
+#| include: false
+# pick the number of PCs to reach ~75% variance
+num_pcs_75 <- which(cumvar >= 0.75)[1]
+num_pcs_75
+
+PC_scores <- pca_result$x[, 1:num_pcs_75]
+```
+
+```{r}
+#| eval: false
+#| include: false
+head(metadata)
+
+#combine
+df <- cbind(metadata, PC_scores)
+```
+
+Nested CV
+
+```{r}
+#| eval: false
+#| include: false
+library(glmnet)
+
+# X = PC predictors, y = condition (0/1)
+X <- as.matrix(df[, -(1:6)])  # skip metadata columns
+y <- df$cond.reapp_neg
+
+# ridge regression with cv
+cv_ridge <- cv.glmnet(
+  X, y, alpha = 0,family = "binomial")  # alpha=0 -> ridge
+
+# Best lambda
+best_lambda <- cv_ridge$lambda.min
+
+# fitting final model
+ridge_model <- glmnet(X, y, alpha = 0, family = "binomial", lambda = best_lambda)
+```
+
+```{r}
+#| eval: false
+#| include: false
+best_lambda
+
+
+cv_ridge$lambda.min
+cv_ridge$lambda.1se
+
+coef(ridge_model)
+```
+
+\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_
+
+```{r}
+library(tidyverse)
+library(tidymodels)
+library(future)
+library(xfun, include.only = "cache_rds")
+library(irlba, exclude = c("expand", "pack", "unpack"))
+rerun_setting <- FALSE
+
+# use to load data quickly, takes about 20 seconds
+mather <- readRDS(mather_bold_path)
+
+metadata <- read.delim(
+  mather_metadata_path,
+  header = TRUE,
+  sep = "\t")
+
+df <- cbind(metadata, mather)
+
+df$cond.reapp_neg <- factor(df$cond.reapp_neg)
+
+#remove from environment to free up some memory
+rm(mather)
+rm(metadata)
+```
+
+```{r}
+# Chunk takes about a minute, maybe 1.5
+set.seed(1052001)
+split <- initial_split(df, prop = 0.75, strata = cond.reapp_neg)
+train_data <- training(split)
+test_data  <- testing(split)
+
+rec <- recipe(cond.reapp_neg ~ ., data = train_data) |> 
+  update_role(subj_id, run, trial, cond.baseline_neg, ds.mather, new_role = "id") |> 
+  step_zv(all_predictors()) |> 
+  step_pca(all_predictors(), threshold = 0.75)
+
+ridge_spec <- logistic_reg(penalty = tune(), mixture = 0) |> 
+  set_engine("glmnet")
+```
+
+```{r}
+wf <- workflow() |> 
+  add_recipe(rec) |> 
+  add_model(ridge_spec)
+```
+
+```{r}
+# Have to uncap max memory usage in future or will get error
+options(future.globals.maxSize = 6 * 1024^3)
+
+set.seed(1052001)
+folds <- group_vfold_cv(train_data, group = subj_id, v = 5)
+
+#Scared its going to crash
+#plan(multisession, workers = parallel::detectCores(logical = FALSE))
+plan(multisession, workers = 2)
+
+tune_res <- cache_rds({
+  tune_grid(wf, resamples = folds, grid = 20, metrics = metric_set(roc_auc, accuracy))}, 
+  file = "cache/emoreg/tune_res.rds",
+  rerun = rerun_setting)
+beepr::beep(4)
+
+plan(sequential)
+
+best <- select_best(tune_res, "roc_auc")
+```
+
+```{r}
+final_wf <- finalize_workflow(wf, best)
+
+final_fit <- fit(final_wf, train_data)
+
+
+test_pred <- predict(final_fit, test_data, type = "prob") |> 
+  bind_cols(predict(final_fit, test_data, type = "class")) |> 
+  bind_cols(test_data)
+
+roc_auc(test_pred, truth = cond.reapp_neg, .pred_1)
+accuracy(test_pred, truth = cond.reapp_neg, .pred_class)
+```
+
+------------------------------------------------------------------------
+
+Didn't run that as it seems silly not to do PCA first. New version where we do PCA first to help w computational costs:
+
+```{r}
+library(tidyverse)
+library(tidymodels)
+library(future)
+library(xfun, include.only = "cache_rds")
+library(irlba, exclude = c("expand", "pack", "unpack"))
+rerun_setting <- FALSE
+
+# use to load data quickly, takes about 20 seconds
+mather <- readRDS(mather_bold_path)
+
+metadata <- read.delim(
+  mather_metadata_path,
+  header = TRUE,
+  sep = "\t")
+```
+
+```{r}
+# Chunk takes about 5 minutes
+n_pcs <- 50
+
+set.seed(1052001)
+pca_result <- prcomp_irlba(mather, n = n_pcs, center = TRUE, scale. = FALSE)
+
+# Compute cumulative variance explained
+var_explained <- (pca_result$sdev^2) / sum(pca_result$sdev^2)
+cumvar <- cumsum(var_explained)
+num_pcs_75 <- which(cumvar >= 0.75)[1]
+
+# Extracting top PCs
+PC_scores <- pca_result$x[, 1:num_pcs_75]
+
+
+df <- cbind(metadata, PC_scores)
+
+#to reduce memory
+rm(mather)
+rm(metadata)
+gc()
+
+
+df$cond.reapp_neg <- factor(df$cond.reapp_neg)
+```
+
+```{r}
+set.seed(1052001)
+split <- initial_split(df, prop = 0.75, strata = cond.reapp_neg)
+train_data <- training(split)
+test_data  <- testing(split)
+
+ridge_spec <- logistic_reg(penalty = tune(), mixture = 0) |> 
+  set_engine("glmnet")
+
+rec <- recipe(cond.reapp_neg ~ ., data = train_data) |> 
+  update_role(subj_id, run, trial, cond.baseline_neg, ds.mather, new_role = "id") |>
+  step_zv(all_predictors())
+```
+
+```{r}
+wf <- workflow() |> 
+  add_recipe(rec) |> 
+  add_model(ridge_spec)
+```
+
+```{r}
+# Chunk takes ~ 1 minute
+# Have to uncap max memory usage in future or will get error:
+options(future.globals.maxSize = 6 * 1024^3)
+
+set.seed(1052001)
+# can't group by subject id AND stratify on outcome :(, 
+# shouldn't be an issue, our classes are very balanced:
+#test_data |> count(cond.reapp_neg); 165 and 169
+# train_data |> count(cond.reapp_neg); 492 and 507
+folds <- group_vfold_cv(train_data, group = subj_id, v = 20)
+
+#Scared its going to crash, nvm not in this version, should be fine using all cores
+plan(multisession, workers = parallel::detectCores(logical = FALSE))
+#plan(multisession, workers = 2)
+
+tune_res <- cache_rds({
+  tune_grid(wf, resamples = folds, grid = 20, metrics = metric_set(roc_auc, accuracy))}, 
+  file = "cache/emoreg/tune_res2.rds",
+  rerun = rerun_setting)
+beepr::beep(4)
+
+plan(sequential)
+
+best <- select_best(tune_res, metric = "roc_auc")
+```
+
+```{r}
+final_wf <- finalize_workflow(wf, best)
+
+final_fit <- fit(final_wf, train_data)
+
+
+test_pred <- predict(final_fit, test_data, type = "prob") |> 
+  bind_cols(predict(final_fit, test_data, type = "class")) |> 
+  bind_cols(test_data)
+
+roc_auc(test_pred, truth = cond.reapp_neg, .pred_1)
+accuracy(test_pred, truth = cond.reapp_neg, .pred_class)
+```
+
+## Testing on held-out data(nilsonne dataset)
+
+```{r}
+# This exploratory conversion step is not run by default. The documented
+# `ER_NILSONNE_BOLD` input path is used below.
+
+
+# These should take like 20 seconds
+nilsonne <- readRDS(nilsonne_bold_path)
+metadata_nilsonne <- read.delim(
+  nilsonne_metadata_path,header = TRUE, sep = "\t")
+```
+
+```{r}
+# PC scores takes ~ 2 minutes, rest very fast
+PC_scores_nilsonne <- predict(pca_result, newdata = nilsonne)[, 1:num_pcs_75]
+
+
+df_nilsonne <- cbind(metadata_nilsonne, PC_scores_nilsonne)
+df_nilsonne$cond.reapp_neg <- factor(df_nilsonne$cond.reapp_neg)
+
+# freeing up some memory
+rm(nilsonne)
+rm(metadata_nilsonne)
+gc()
+
+# oops have to rename ds.nilsonne -> ds.mather so column names match
+df_nilsonne_fixed <- df_nilsonne |> 
+  rename(ds.mather = ds.nilsonne)
+
+#generate predictions
+nilsonne_pred <- predict(final_fit, df_nilsonne_fixed, type = "prob") |> 
+  bind_cols(predict(final_fit, df_nilsonne_fixed, type = "class")) |> 
+  bind_cols(df_nilsonne_fixed)
+
+
+roc_auc(nilsonne_pred, truth = cond.reapp_neg, .pred_1)
+accuracy(nilsonne_pred, truth = cond.reapp_neg, .pred_class)
+```
+
+### 
+
+```{r}
+summary(nilsonne_pred$.pred_1)
+
+ggplot(df_nilsonne_fixed, aes(x = PC1, y = PC2, color = cond.reapp_neg)) +
+  geom_point() +
+  theme_minimal()
+
+coef(final_fit$fit$fit$fit)
+
+# accidentally kept cond_baseline_neg in the recipe to be used... oops. Now at 56.1% accuracy
+
+# Going to run it all over again with more folds in CV, going from 5 to 20 -> Now getting 55.2%
+```
+
+## Potentially trying iterative LASSO?
+
+```{r}
+lasso_spec <- logistic_reg(penalty = tune(), mixture = 1) |> 
+  set_engine("glmnet")
+
+
+rec_lasso <- recipe(cond.reapp_neg ~ ., data = train_data) |> 
+  update_role(subj_id, run, trial, cond.baseline_neg, ds.mather, new_role = "id") |> 
+  step_zv(all_predictors()) |> 
+  step_normalize(all_predictors())
+
+
+wf_lasso <- workflow() |> 
+  add_recipe(rec_lasso) |> 
+  add_model(lasso_spec)
+
+
+
+folds <- group_vfold_cv(train_data, group = subj_id, v = 5)
+
+# --- 5. Tune penalty ---
+plan(multisession, workers = parallel::detectCores(logical = FALSE))
+set.seed(1052001)
+
+lasso_tune <- cache_rds({
+  tune_grid(
+    wf_lasso,
+    resamples = folds,
+    grid = 20,
+    metrics = metric_set(roc_auc, accuracy))}, 
+  file = "cache/emoreg/lasso_tune_res.rds", 
+  rerun = rerun_setting)
+
+plan(sequential)
+
+best_lasso <- select_best(lasso_tune, metric = "roc_auc")
+
+# --- 6. Fit final model ---
+final_wf_lasso <- finalize_workflow(wf_lasso, best_lasso)
+final_fit_lasso <- fit(final_wf_lasso, train_data)
+
+# --- 7. Evaluate on test data ---
+test_pred_lasso <- predict(final_fit_lasso, test_data, type = "prob") |> 
+  bind_cols(predict(final_fit_lasso, test_data, type = "class")) |> 
+  bind_cols(test_data)
+
+roc_auc(test_pred_lasso, truth = cond.reapp_neg, .pred_1)
+accuracy(test_pred_lasso, truth = cond.reapp_neg, .pred_class)
+```
+
+Got 64% on training set and 55.4% on test using this pure lasso model
+
+```{r}
+
+```

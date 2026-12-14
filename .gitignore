@@ -1,0 +1,21 @@
+# Restricted project data
+data/processed/
+data/stimulus_features/
+data/fmri/
+
+# Generated analysis artifacts
+outputs/model_results/
+*.RData
+*.rds
+*.npz
+*.npy
+*.xlsx
+*.html
+
+# Notebook and editor state
+.ipynb_checkpoints/
+.Rhistory
+.RData
+.quarto/
+__pycache__/
+*.py[cod]

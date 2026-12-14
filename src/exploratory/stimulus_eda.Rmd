@@ -1,0 +1,101 @@
+---
+title: "Stim EDA"
+output: html_document
+date: "2026-07-09"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r}
+library(tidyverse)
+
+```
+
+```{r}
+stim_df <- read.csv(Sys.getenv("ER_STIMULUS_FEATURES", unset = "../../data/stimulus_features/clean_stim_df.csv")) |> 
+  janitor::clean_names()
+```
+
+#General EDA
+## Descriptive statistics
+```{r, results='hide'}
+stim_df |> skimr::skim()
+```
+
+```{r}
+stim_df |>
+  summarise(across(everything(), list(
+    min = ~min(.x, na.rm = TRUE),
+    max = ~max(.x, na.rm = TRUE)
+  )))
+```
+
+## Correlations
+```{r, fig.width=12, fig.height=12}
+library(corrplot)
+
+cor_matrix <- stim_df |>
+  select(where(is.numeric)) |>
+  cor(use = "pairwise.complete.obs")
+
+corrplot.mixed(
+  cor_matrix,
+  upper = "color",
+  lower = "number",
+  tl.cex = 0.7,
+  number.cex = 0.45,
+  tl.col = "black"
+)
+```
+
+### Reduced correlations
+```{r, fig.width=12, fig.height=12}
+exclude_terms <- c("ambig","ashamed", "guilty", "jittery", "worried")
+
+cor_matrix_reduced <- stim_df |>
+  select(where(is.numeric)) |>
+  select(!matches(paste(exclude_terms, collapse = "|"))) |>
+  cor(use = "pairwise.complete.obs")
+
+corrplot.mixed(
+  cor_matrix_reduced,
+  upper = "color",
+  lower = "number",
+  tl.cex = 0.7,
+  number.cex = 0.45,
+  tl.col = "black"
+)
+```
+
+### Within-emotion correlations (img vs. self)
+```{r}
+num_cols <- stim_df |> select(where(is.numeric)) |> names()
+
+emotion_terms <- num_cols |>
+  stringr::str_extract("(?<=emo_)\\w+") |>
+  na.omit() |>
+  unique()
+
+map(emotion_terms, function(term) {
+  cols <- num_cols[stringr::str_detect(num_cols, term)]
+  if (length(cols) == 2) {
+    tibble(
+      emotion     = term,
+      var1        = cols[1],
+      var2        = cols[2],
+      correlation = cor_matrix[cols[1], cols[2]]
+    )
+  }
+}) |>
+  list_rbind() |>
+  arrange(desc(abs(correlation)))
+```
+
+
+## Cleaning/Wrangling
+
+Bringing in stim key and making new dataset that only contains stim used in mather and nilsonne
+(`Data_Cleaning.ipynb`)
+
