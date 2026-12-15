@@ -40,7 +40,7 @@ Goals 2–4 use only Ochsner, Gross, and McLaughlin. These three studies share a
 
 The underlying behavioral, fMRI, and normative-stimulus data are restricted and intentionally excluded. See `data/README.md` for required filenames, variables, and environment variables. After obtaining authorized data access, place inputs under `data/` or point the analysis files to their local paths with the documented environment variables.
 
-The core behavioral workflow is `src/analysis/primary_three_study_analysis.qmd`. It filters to the three compatible studies before estimating the replication effect, participant/image heterogeneity, and variance models. Do not substitute the historical five-study analysis files from the original workspace: several pooled non-equivalent outcomes and are not part of the capstone conclusions.
+src/analysis/ contains the valid three-study primary analysis, targeted moderator model scripts, and two Python notebooks (saved with outputs) documenting the reappraisal effect by study, image design, variance components, and the hostility model replication. These notebooks read Cleaned_Data_BEST.csv (set ER_CLEANED_CSV or place it at data/Cleaned_Data_BEST.csv).
 
 ## Software
 
