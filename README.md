@@ -4,7 +4,7 @@ This repository accompanies a capstone project on cognitive reappraisal across f
 
 ## Questions and contact
 
-For clarification about the project, analyses, or repository contents, please contact Tyler Johnston at [johnsttw26@gmail.com](mailto:johnsttw26@gmail.com) or Chao Ding at [cding56@wisc.edu](mailto:cding56@wisc.edu).
+For clarification about the project, analyses, or repository contents, please contact Tyler Johnston at [johnsttw26@gmail.com](mailto:johnsttw26@gmail.com) or Chao Ding at [kdd20030217@gmail.com](mailto:kdd20030217@gmail.com).
 
 ## Capstone overview
 
