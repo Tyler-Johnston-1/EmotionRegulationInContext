@@ -30,7 +30,7 @@ Goals 2–4 use only Ochsner, Gross, and McLaughlin. These three studies share a
 - `data/` documents the restricted input data and expected local paths. No data are distributed.
 - `notebooks/` contains selected Goal 1 and Mather/Nilsonne cleaning notebooks.
 - `src/data_cleaning/` contains selected scripts for study ingestion, feature merging, and integrity checks.
-- `src/analysis/` contains the valid three-study primary analysis and targeted moderator model scripts.
+- `src/analysis/` contains the valid three-study primary analysis, targeted moderator model scripts, and two Python notebooks (saved with outputs) documenting the reappraisal effect by study, image design, variance components, and the hostility model replication. These notebooks read `Cleaned_Data_BEST.csv` (set `ER_CLEANED_CSV` or place it at `data/Cleaned_Data_BEST.csv`).
 - `src/exploratory/` contains stimulus-feature EDA.
 - `outputs/figures/` contains shareable project figures.
 - `docs/` explains the analysis boundary and workflow.
@@ -39,8 +39,6 @@ Goals 2–4 use only Ochsner, Gross, and McLaughlin. These three studies share a
 ## Data access and reproducibility
 
 The underlying behavioral, fMRI, and normative-stimulus data are restricted and intentionally excluded. See `data/README.md` for required filenames, variables, and environment variables. After obtaining authorized data access, place inputs under `data/` or point the analysis files to their local paths with the documented environment variables.
-
-src/analysis/ contains the valid three-study primary analysis, targeted moderator model scripts, and two Python notebooks (saved with outputs) documenting the reappraisal effect by study, image design, variance components, and the hostility model replication. These notebooks read Cleaned_Data_BEST.csv (set ER_CLEANED_CSV or place it at data/Cleaned_Data_BEST.csv).
 
 ## Software
 
